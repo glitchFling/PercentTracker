@@ -10,7 +10,9 @@ targets:
   PercentTrack:
     type: application
     platform: iOS
-    sources: [Sources/PercentTrack]
+    sources:
+      - Sources/PercentTrack
+      - Sources/Shared
     info:
       path: Sources/PercentTrack/Info.plist
       properties:
@@ -19,6 +21,12 @@ targets:
         BGTaskSchedulerPermittedIdentifiers:
           - com.glitch.percenttrack.refresh
         NSUserNotificationsUsageDescription: "Notify you when your tracked file hits 100%."
+        NSSupportsLiveActivities: true
+    entitlements:
+      path: Sources/PercentTrack/PercentTrack.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.glitch.percenttrack
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.glitch.percenttrack
@@ -27,3 +35,33 @@ targets:
         CODE_SIGNING_ALLOWED: NO
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - target: PercentTrackWidgetExtension
+        embed: true
+
+  PercentTrackWidgetExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Sources/PercentTrackWidget
+      - Sources/Shared
+    info:
+      path: Sources/PercentTrackWidget/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Sources/PercentTrackWidget/PercentTrackWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.glitch.percenttrack
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.glitch.percenttrack.widget
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED: NO
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: NO

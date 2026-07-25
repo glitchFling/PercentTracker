@@ -3,19 +3,6 @@ import SwiftUI
 import Combine
 import UserNotifications
 
-enum BarStyle: String, CaseIterable, Identifiable, Codable {
-    case linear, circular, chunky, capsuleStack
-    var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .linear: return "Linear"
-        case .circular: return "Circular"
-        case .chunky: return "Chunky"
-        case .capsuleStack: return "Capsule Stack"
-        }
-    }
-}
-
 final class ProgressStore: ObservableObject {
     static let shared = ProgressStore()
 
@@ -24,12 +11,14 @@ final class ProgressStore: ObservableObject {
     @Published var lastUpdated: Date?
     @Published var lastError: String?
     @Published var fileDisplayName: String = "No file selected"
+    @Published var estimatedSecondsRemaining: Double?
 
     // MARK: Settings (persisted)
     @Published var barStyle: BarStyle = .linear { didSet { save() } }
     @Published var barColorHex: String = "#34C759" { didSet { save() } }
     @Published var pollIntervalSeconds: Double = 30 { didSet { save(); restartTimer() } }
     @Published var notifyAt100: Bool = true { didSet { save() } }
+    @Published var autoRefreshEnabled: Bool = true { didSet { save(); restartTimer() } }
 
     var barColor: Color { Color(hex: barColorHex) }
 
@@ -37,6 +26,8 @@ final class ProgressStore: ObservableObject {
     private var timer: Timer?
     private var hasFiredNotificationForCurrentReading = false
     private let defaults = UserDefaults.standard
+    private var previousReading: (percent: Double, date: Date)?
+    private var smoothedRatePerSecond: Double? // percent per second, exponentially smoothed
 
     private init() {
         load()
@@ -72,7 +63,7 @@ final class ProgressStore: ObservableObject {
 
     private func restartTimer() {
         timer?.invalidate()
-        guard bookmarkData != nil else { return }
+        guard autoRefreshEnabled, bookmarkData != nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: pollIntervalSeconds, repeats: true) { [weak self] _ in
             self?.readNow()
         }
@@ -104,8 +95,14 @@ final class ProgressStore: ObservableObject {
             let clamped = max(0, min(100, value))
             lastError = nil
             lastUpdated = Date()
+            updateEstimate(newPercent: clamped, at: Date())
             if clamped != percent {
                 percent = clamped
+            }
+            if clamped >= 100 {
+                LiveActivityManager.end(finalPercent: clamped, colorHex: barColorHex)
+            } else {
+                LiveActivityManager.start(fileDisplayName: fileDisplayName, percent: clamped, colorHex: barColorHex, eta: estimatedSecondsRemaining)
             }
             if clamped >= 100 {
                 fireCompletionNotificationIfNeeded()
@@ -134,6 +131,42 @@ final class ProgressStore: ObservableObject {
         UNUserNotificationCenter.current().add(request)
     }
 
+    // MARK: Estimate
+
+    /// Rough, not-perfect: smooths the rate of change between readings and
+    /// projects it forward to 100%. Resets whenever progress goes backward
+    /// or stalls, and hides itself when there isn't enough signal yet.
+    private func updateEstimate(newPercent: Double, at date: Date) {
+        defer { previousReading = (newPercent, date) }
+
+        guard let previous = previousReading else {
+            estimatedSecondsRemaining = nil
+            return
+        }
+        let deltaTime = date.timeIntervalSince(previous.date)
+        let deltaPercent = newPercent - previous.percent
+
+        guard deltaTime > 0 else { return }
+
+        guard deltaPercent > 0 else {
+            // No forward progress since last read — don't guess.
+            estimatedSecondsRemaining = nil
+            smoothedRatePerSecond = nil
+            return
+        }
+
+        let instantRate = deltaPercent / deltaTime
+        let alpha = 0.4 // smoothing factor — favors recent rate but isn't jumpy
+        let rate = smoothedRatePerSecond.map { $0 * (1 - alpha) + instantRate * alpha } ?? instantRate
+        smoothedRatePerSecond = rate
+
+        if rate > 0, newPercent < 100 {
+            estimatedSecondsRemaining = (100 - newPercent) / rate
+        } else {
+            estimatedSecondsRemaining = newPercent >= 100 ? 0 : nil
+        }
+    }
+
     // MARK: Persistence
 
     private func save() {
@@ -141,6 +174,7 @@ final class ProgressStore: ObservableObject {
         defaults.set(barColorHex, forKey: "barColorHex")
         defaults.set(pollIntervalSeconds, forKey: "pollIntervalSeconds")
         defaults.set(notifyAt100, forKey: "notifyAt100")
+        defaults.set(autoRefreshEnabled, forKey: "autoRefreshEnabled")
     }
 
     private func load() {
@@ -153,20 +187,8 @@ final class ProgressStore: ObservableObject {
         let interval = defaults.double(forKey: "pollIntervalSeconds")
         pollIntervalSeconds = interval > 0 ? interval : 30
         notifyAt100 = defaults.object(forKey: "notifyAt100") as? Bool ?? true
+        autoRefreshEnabled = defaults.object(forKey: "autoRefreshEnabled") as? Bool ?? true
         bookmarkData = defaults.data(forKey: "fileBookmark")
         fileDisplayName = defaults.string(forKey: "fileDisplayName") ?? "No file selected"
-    }
-}
-
-extension Color {
-    init(hex: String) {
-        var hexSanitized = hex.trimmingCharacters(in: .whitespacesAndNewlines)
-        hexSanitized = hexSanitized.replacingOccurrences(of: "#", with: "")
-        var rgb: UInt64 = 0
-        Scanner(string: hexSanitized).scanHexInt64(&rgb)
-        let r = Double((rgb & 0xFF0000) >> 16) / 255
-        let g = Double((rgb & 0x00FF00) >> 8) / 255
-        let b = Double(rgb & 0x0000FF) / 255
-        self.init(red: r, green: g, blue: b)
     }
 }

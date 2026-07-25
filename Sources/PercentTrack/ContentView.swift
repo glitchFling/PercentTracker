@@ -9,9 +9,24 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 32) {
-                StyledProgressBar(style: store.barStyle, percent: store.percent, color: store.barColor)
-                    .padding(.horizontal, store.barStyle == .circular ? 0 : 24)
-                    .padding(.top, 20)
+                VStack(spacing: 10) {
+                    StyledProgressBar(style: store.barStyle, percent: store.percent, color: store.barColor)
+                        .padding(.horizontal, store.barStyle == .circular ? 0 : 24)
+
+                    // Circular style already shows its own percentage in the center.
+                    if store.barStyle != .circular {
+                        Text("\(Int(store.percent))%")
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(store.barColor)
+                    }
+
+                    if let eta = store.estimatedSecondsRemaining, eta > 0 {
+                        Text("~\(formatted(eta)) remaining")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.top, 20)
 
                 VStack(spacing: 4) {
                     Text(store.fileDisplayName)
@@ -71,6 +86,14 @@ struct ContentView: View {
             }
         }
     }
+
+    private func formatted(_ seconds: Double) -> String {
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = seconds < 60 ? [.second] : (seconds < 3600 ? [.minute, .second] : [.hour, .minute])
+        formatter.unitsStyle = .abbreviated
+        formatter.maximumUnitCount = 2
+        return formatter.string(from: seconds) ?? "\(Int(seconds))s"
+    }
 }
 
 struct SettingsView: View {
@@ -78,6 +101,10 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     private let intervalOptions: [Double] = [5, 15, 30, 60, 300, 900]
+    private let customSentinel: Double = -1
+
+    @State private var isCustom = false
+    @State private var customMillisecondsText = ""
 
     var body: some View {
         NavigationStack {
@@ -98,10 +125,44 @@ struct SettingsView: View {
                 }
 
                 Section("Polling") {
-                    Picker("Check every", selection: $store.pollIntervalSeconds) {
+                    Toggle("Auto-refresh", isOn: $store.autoRefreshEnabled)
+
+                    Picker("Check every", selection: Binding(
+                        get: { isCustom ? customSentinel : store.pollIntervalSeconds },
+                        set: { newValue in
+                            if newValue == customSentinel {
+                                isCustom = true
+                                customMillisecondsText = String(Int(store.pollIntervalSeconds * 1000))
+                            } else {
+                                isCustom = false
+                                store.pollIntervalSeconds = newValue
+                            }
+                        }
+                    )) {
                         ForEach(intervalOptions, id: \.self) { seconds in
                             Text(label(for: seconds)).tag(seconds)
                         }
+                        Text("Custom…").tag(customSentinel)
+                    }
+                    .disabled(!store.autoRefreshEnabled)
+
+                    if isCustom {
+                        HStack {
+                            TextField("Milliseconds", text: $customMillisecondsText)
+                                .keyboardType(.numberPad)
+                                .onChange(of: customMillisecondsText) { _, newText in
+                                    if let ms = Double(newText), ms >= 100 {
+                                        store.pollIntervalSeconds = ms / 1000
+                                    }
+                                }
+                            Text("ms")
+                                .foregroundStyle(.secondary)
+                        }
+                        .disabled(!store.autoRefreshEnabled)
+
+                        Text("Minimum 100ms. Very short intervals drain battery faster.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
 
@@ -110,7 +171,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Text("The file is read locally on-device — no network needed. Foreground polling runs on the interval above. Background updates use iOS's best-effort BGTaskScheduler, which iOS may delay or skip depending on usage.")
+                    Text("The file is read locally on-device — no network needed. Foreground polling runs on the interval above. Background updates use iOS's best-effort BGTaskScheduler, which iOS may delay or skip depending on usage. The \"time remaining\" estimate is a rough projection based on recent progress — it isn't exact, especially early on or if progress is uneven.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -119,6 +180,12 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                }
+            }
+            .onAppear {
+                isCustom = !intervalOptions.contains(store.pollIntervalSeconds)
+                if isCustom {
+                    customMillisecondsText = String(Int(store.pollIntervalSeconds * 1000))
                 }
             }
         }
