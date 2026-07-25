@@ -4,7 +4,7 @@ import UserNotifications
 
 @main
 struct PercentTrackApp: App {
-    @StateObject private var store = ProgressStore()
+    @StateObject private var store = ProgressStore.shared
 
     init() {
         BGTaskScheduler.shared.register(
