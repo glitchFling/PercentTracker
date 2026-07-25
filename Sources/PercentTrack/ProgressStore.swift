@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import Combine
 import UserNotifications
+import UIKit
 
 final class ProgressStore: ObservableObject {
     static let shared = ProgressStore()
@@ -12,6 +13,10 @@ final class ProgressStore: ObservableObject {
     @Published var lastError: String?
     @Published var fileDisplayName: String = "No file selected"
     @Published var estimatedSecondsRemaining: Double?
+    @Published var currentStageDescription: String?
+    @Published var currentStageNumber: Int?
+    @Published var totalStages: Int?
+    @Published private(set) var isLowBatteryOverrideActive: Bool = false
 
     // MARK: Settings (persisted)
     @Published var barStyle: BarStyle = .linear { didSet { save() } }
@@ -28,6 +33,8 @@ final class ProgressStore: ObservableObject {
     private let defaults = UserDefaults.standard
     private var previousReading: (percent: Double, date: Date)?
     private var smoothedRatePerSecond: Double? // percent per second, exponentially smoothed
+    private let lowBatteryThreshold: Float = 0.20
+    private let lowBatteryPollIntervalSeconds: Double = 30
 
     private init() {
         load()
@@ -57,14 +64,44 @@ final class ProgressStore: ObservableObject {
 
     func start() {
         requestNotificationPermissionIfNeeded()
+        setUpBatteryMonitoring()
         restartTimer()
         readNow()
+    }
+
+    private func setUpBatteryMonitoring() {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        updateLowBatteryOverride()
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIDevice.batteryLevelDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.updateLowBatteryOverride()
+        }
+        center.addObserver(forName: UIDevice.batteryStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.updateLowBatteryOverride()
+        }
+    }
+
+    /// Below 20% battery, auto-refresh is forced to at least 30s to save
+    /// power — this doesn't touch your chosen interval setting, it just
+    /// overrides the *effective* interval while the battery is low and
+    /// reverts automatically once it charges back up (or gets unplugged
+    /// above the threshold).
+    private func updateLowBatteryOverride() {
+        let level = UIDevice.current.batteryLevel // -1 if monitoring unavailable (e.g. simulator)
+        let isLow = level >= 0 && level < lowBatteryThreshold
+        guard isLow != isLowBatteryOverrideActive else { return }
+        isLowBatteryOverrideActive = isLow
+        restartTimer()
+    }
+
+    private var effectivePollIntervalSeconds: Double {
+        isLowBatteryOverrideActive ? max(pollIntervalSeconds, lowBatteryPollIntervalSeconds) : pollIntervalSeconds
     }
 
     private func restartTimer() {
         timer?.invalidate()
         guard autoRefreshEnabled, bookmarkData != nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: pollIntervalSeconds, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: effectivePollIntervalSeconds, repeats: true) { [weak self] _ in
             self?.readNow()
         }
     }
@@ -86,31 +123,73 @@ final class ProgressStore: ObservableObject {
             defer { url.stopAccessingSecurityScopedResource() }
 
             let raw = try String(contentsOf: url, encoding: .utf8)
-            let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: "%", with: "")
-            guard let value = Double(cleaned) else {
-                lastError = "File doesn't contain a plain number."
-                return
-            }
-            let clamped = max(0, min(100, value))
-            lastError = nil
-            lastUpdated = Date()
-            updateEstimate(newPercent: clamped, at: Date())
-            if clamped != percent {
-                percent = clamped
-            }
-            if clamped >= 100 {
-                LiveActivityManager.end(finalPercent: clamped, colorHex: barColorHex)
+
+            if url.pathExtension.lowercased() == "ptk" {
+                readPTK(raw)
             } else {
-                LiveActivityManager.start(fileDisplayName: fileDisplayName, percent: clamped, colorHex: barColorHex, eta: estimatedSecondsRemaining)
-            }
-            if clamped >= 100 {
-                fireCompletionNotificationIfNeeded()
-            } else {
-                hasFiredNotificationForCurrentReading = false
+                readPlainNumber(raw)
             }
         } catch {
             lastError = "Read failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func readPlainNumber(_ raw: String) {
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "%", with: "")
+        guard let value = Double(cleaned) else {
+            lastError = "File doesn't contain a plain number."
+            return
+        }
+        currentStageDescription = nil
+        currentStageNumber = nil
+        totalStages = nil
+        apply(percent: max(0, min(100, value)))
+    }
+
+    private func readPTK(_ raw: String) {
+        switch PTKParser.parse(raw) {
+        case .failure(let error):
+            // A missing <end> most likely means a writer is mid-update —
+            // don't clobber the last good reading, just note it and wait.
+            lastError = error.description
+            return
+        case .success(let result):
+            guard let latest = result.latest else {
+                lastError = PTKParser.PTKError.noStagesFound.description
+                return
+            }
+            currentStageDescription = latest.description.isEmpty ? nil : latest.description
+            currentStageNumber = latest.number
+            totalStages = result.stages.count
+            apply(percent: max(0, min(100, latest.percent)))
+        }
+    }
+
+    /// Shared by both file formats: updates published state, the ETA
+    /// estimate, notifications, and the Live Activity for a new reading.
+    private func apply(percent clamped: Double) {
+        lastError = nil
+        lastUpdated = Date()
+        updateEstimate(newPercent: clamped, at: Date())
+        if clamped != percent {
+            percent = clamped
+        }
+        if clamped >= 100 {
+            LiveActivityManager.end(finalPercent: clamped, colorHex: barColorHex)
+        } else {
+            LiveActivityManager.start(
+                fileDisplayName: fileDisplayName,
+                percent: clamped,
+                colorHex: barColorHex,
+                eta: estimatedSecondsRemaining,
+                stageDescription: currentStageDescription
+            )
+        }
+        if clamped >= 100 {
+            fireCompletionNotificationIfNeeded()
+        } else {
+            hasFiredNotificationForCurrentReading = false
         }
     }
 

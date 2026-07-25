@@ -25,6 +25,17 @@ struct ContentView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+
+                    if let description = store.currentStageDescription {
+                        Text(description)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                        if let stage = store.currentStageNumber, let total = store.totalStages {
+                            Text("Stage \(stage) of \(total)")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
                 }
                 .padding(.top, 20)
 
@@ -126,6 +137,12 @@ struct SettingsView: View {
 
                 Section("Polling") {
                     Toggle("Auto-refresh", isOn: $store.autoRefreshEnabled)
+
+                    if store.isLowBatteryOverrideActive {
+                        Label("Battery below 20% — auto-refresh temporarily held to at least 30s", systemImage: "battery.25")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
 
                     Picker("Check every", selection: Binding(
                         get: { isCustom ? customSentinel : store.pollIntervalSeconds },

@@ -7,6 +7,7 @@ struct PercentTrackAttributes: ActivityAttributes {
         var barColorHex: String
         var estimatedSecondsRemaining: Double?
         var lastUpdated: Date
+        var stageDescription: String?
     }
 
     var fileDisplayName: String

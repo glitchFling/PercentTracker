@@ -12,6 +12,8 @@ required, since it reads the file straight off disk each poll.
 - Configurable poll interval: 5s / 15s / 30s / 1m / 5m / 15m / custom
   milliseconds
 - Auto-refresh on/off toggle, plus a manual "Refresh Now"
+- Below 20% battery, auto-refresh is automatically held to at least 30s to
+  save power — reverts on its own once battery goes back above 20%
 - Rough (not exact) estimated time remaining, based on a smoothed rate of
   change between readings
 - Optional local notification when the value hits 100%
@@ -66,13 +68,35 @@ open PercentTrack.xcodeproj
 ```
 
 ## File format
-The watched file should contain just a number, optionally with a trailing
-`%`, e.g.:
+Two formats are supported, detected by file extension:
+
+**Plain text (`.txt` or anything else)** — just a number, optionally with a
+trailing `%`, e.g.:
 ```
 42
 ```
-or
-```
-42%
-```
 Values are clamped to 0–100.
+
+**`.ptk`** — a custom multi-stage format:
+```
+<stage1>
+<loaderPercentage>20%</loaderPercentage>
+<description>Downloading…</description>
+</stage1>
+<stage2>
+<loaderPercentage>47%</loaderPercentage>
+<description>Preparing…</description>
+</stage2>
+<end>
+```
+- Add as many `<stageN>` blocks as you want; the highest-numbered one is
+  shown as current.
+- The file **must end with `<end>`** (or `<end/>`) — this is how the app
+  tells a finished write apart from one a writer process is still in the
+  middle of appending to. If `<end>` isn't there yet, PercentTrack keeps
+  showing the last good reading and quietly waits rather than showing a
+  half-written stage.
+- The description shows in the app and in the Live Activity alongside the
+  bar.
+- Parsing is lenient about whitespace and stray characters inside
+  `<loaderPercentage>` (so `47%>` still parses as `47`).

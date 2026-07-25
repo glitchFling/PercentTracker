@@ -26,7 +26,7 @@ struct PercentTrackLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.bottom) {
                     ProgressView(value: context.state.percent, total: 100)
                         .tint(Color(hex: context.state.barColorHex))
-                    Text(context.attributes.fileDisplayName)
+                    Text(context.state.stageDescription ?? context.attributes.fileDisplayName)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -54,7 +54,7 @@ private struct LockScreenView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(attributes.fileDisplayName)
+                Text(state.stageDescription ?? attributes.fileDisplayName)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
