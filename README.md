@@ -2,7 +2,7 @@
 
 Reads a plain-number text file (e.g. a file containing just `42` or `42%`),
 shows it as a progress bar, and updates while the app is open — no network
-required, since it reads the file straight off disk each poll.
+required, since it reads the file straight off disk each poll
 
 ## Features
 - Pick any plain-text file via the Files picker (iCloud Drive, On My iPhone, etc.)
