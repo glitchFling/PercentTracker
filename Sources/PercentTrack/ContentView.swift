@@ -87,8 +87,15 @@ struct ContentView: View {
                 allowedContentTypes: [.plainText, .text, .item],
                 allowsMultipleSelection: false
             ) { result in
-                if case .success(let urls) = result, let url = urls.first {
+                switch result {
+                case .success(let urls):
+                    guard let url = urls.first else {
+                        store.lastError = "No file was returned by the picker."
+                        return
+                    }
                     store.selectFile(url: url)
+                case .failure(let error):
+                    store.lastError = "File picker failed: \(error.localizedDescription)"
                 }
             }
             .sheet(isPresented: $showingSettings) {
